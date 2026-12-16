@@ -39,8 +39,7 @@
 
   Load sqlite3.wasm and bootstrap the SQLite API for ES module bundlers.
 */
-const sqlite3InitModule = (()=>{
-  return async function(Module = {}){
+async function sqlite3InitModule(Module = {}){
 /* BEGIN FILE: loader-body.c-pp.js (see loader-head.c-pp.js) */
     let wasmExports, wasmMemory;
     {
@@ -88,12 +87,8 @@ const sqlite3InitModule = (()=>{
       if( Module['instantiateWasm'] ){
         /* A caller may supply instantiateWasm(imports, onSuccess). */
         instance = await new Promise((resolve, reject)=>{
-          try{
-            const rv = Module['instantiateWasm'](imports, resolve);
-            if( rv instanceof Promise ) rv.catch(reject);
-          }catch(e){
-            reject(e);
-          }
+          const rv = Module['instantiateWasm'](imports, resolve);
+          if( rv instanceof Promise ) rv.catch(reject);
         });
       }else{
         /* Bundlers look for this exact form, with a string literal. */
@@ -2307,9 +2302,7 @@ const sqlite3ApiBootstrap = async function sqlite3ApiBootstrap(
     */
     scriptInfo: undefined
   };
-  if( 'undefined'!==typeof sqlite3IsUnderTest/* from post-js-header.js */ ){
-    sqlite3.__isUnderTest = !!sqlite3IsUnderTest;
-  }
+  sqlite3.__isUnderTest = sqlite3IsUnderTest;
   try{
     sqlite3ApiBootstrap.initializers.forEach((f)=>{
       f(sqlite3);
@@ -2328,9 +2321,7 @@ const sqlite3ApiBootstrap = async function sqlite3ApiBootstrap(
   /* The OPFS VFS uses sqlite3Dir to locate its worker. */
   sqlite3.scriptInfo = sqlite3InitScriptInfo;
   if( sqlite3.__isUnderTest ){
-    if( 'undefined'!==typeof EmscriptenModule ){
-      sqlite3.config.emscripten = EmscriptenModule;
-    }
+    sqlite3.config.emscripten = EmscriptenModule;
   }
 
   /**
@@ -17320,9 +17311,8 @@ try{
 
 }/*Module.runSQLite3PostLoadInit(...)*/;
 /* BEGIN FILE: loader-tail.js (see loader-head.c-pp.js) */
-    return Module;
-  };
-})();
+  return Module;
+}
 /* END FILE: loader-tail.js */
 
 export default
@@ -17401,6 +17391,8 @@ export default
 function sqlite3WasmFetch(uri) {
   const fetchWasm = () => fetch(uri, { credentials: 'same-origin' });
   const storage = globalThis.navigator?.crossOriginStorage;
+  if (!storage?.getFileHandle) return fetchWasm;
+
   // Generate this digest from the final sqlite3.wasm after stripping and optimization.
   const hash = { algorithm: 'SHA-256', value: '8774fdbfac1400ffefcc99ab4d8c5b273e1e45bc03f0f7ddd79df6dcea85a647' };
   const fromStream = (stream) =>
@@ -17408,7 +17400,7 @@ function sqlite3WasmFetch(uri) {
   let firstRequest = true;
 
   return async () => {
-    if (!firstRequest || !storage?.getFileHandle) return fetchWasm();
+    if (!firstRequest) return fetchWasm();
     firstRequest = false;
 
     try {
