@@ -9015,7 +9015,6 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     if( !o ) return;
     delete  __stmtMap.get(o.db)?.[ptr];
     delete o.db;
-    __execLock.delete(o);
     __stmtMayGet.delete(o);
     __doesNotOwnHandle.delete(o);
     if( o===__disposerMap.get(ptr) ){
@@ -9438,20 +9437,23 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
               const cbArgCache = Object.create(null)
               /* 2nd arg for arg.cbArg, used by (at least) row-to-object
                  converter */;
-              for( ; stmt.step(); __execLock.delete(stmt) ){
+              while(stmt.step()){
                 if(needColNames){
                   needColNames = false;
                   cbArgCache.externalNames = true;
                   stmt.getColumnNames(cbArgCache.columnNames = (opt.columnNames || []));
                 }
-                __execLock.add(stmt);
-                const row = arg.cbArg(stmt,cbArgCache);
-                if(resultRows) resultRows.push(row);
-                if(callback && false === callback.call(opt, row, stmt)){
-                  break;
+                __execLock.push(stmt);
+                try{
+                  const row = arg.cbArg(stmt,cbArgCache);
+                  if(resultRows) resultRows.push(row);
+                  if(callback && false === callback.call(opt, row, stmt)){
+                    break;
+                  }
+                }finally{
+                  __execLock.pop();
                 }
               }
-              __execLock.delete(stmt);
             }
             if(needColNames){
               /* opt.columnNames was provided but we visited no result rows */
@@ -9473,7 +9475,6 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
         throw e;
       }*/finally{
         if(stmt){
-          __execLock.delete(stmt);
           stmt.finalize();
         }
         wasm.scopedAllocPop(stack);
@@ -9947,14 +9948,14 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   };
 
   /**
-     Each Stmt object which is "locked" by DB.exec() gets an entry
-     here to note that "lock".
+     DB.exec() locks statements in stack order. Nested calls must
+     keep every outer statement locked until its callback returns.
 
      The reason this is in place is because exec({callback:...})'s
      callback gets access to the Stmt objects created internally by
      exec() but it must not use certain Stmt APIs.
   */
-  const __execLock = new Set();
+  const __execLock = [];
   /**
      This is a Stmt.get() counterpart of __execLock. Each time
      Stmt.step() returns true, the statement is added to this set,
@@ -9970,7 +9971,7 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      Stmt APIs which are prohibited on locked objects must call
      affirmNotLockedByExec() before doing any work.
 
-     If __execLock.has(stmt) is truthy, this throws an exception
+     If __execLock.includes(stmt) is truthy, this throws an exception
      complaining that the 2nd argument (an operation name,
      e.g. "bind()") is not legal while the statement is "locked".
      Locking happens before an exec()-like callback is passed a
@@ -9978,7 +9979,7 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      finalize the statement. If it does not throw, it returns stmt.
   */
   const affirmNotLockedByExec = function(stmt,currentOpName){
-    if(__execLock.has(stmt)){
+    if(__execLock.includes(stmt)){
       toss3("Operation is illegal when statement is locked:",currentOpName);
     }
     return stmt;
@@ -14685,7 +14686,7 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     */
     const opRun = opfsVfs.opRun = (op,...args)=>{
       const opNdx = state.opIds[op] || toss(opfsVfs.vfsName+": Invalid op ID:",op);
-      state.s11n.serialize(...args);
+      state.s11n.serializeArgs(args);
       Atomics.store(state.sabOPView, state.opIds.rc, -1);
       Atomics.store(state.sabOPView, state.opIds.whichOp, opNdx);
       Atomics.notify(state.sabOPView, state.opIds.whichOp)
@@ -15052,13 +15053,9 @@ const initS11n = function(){
     const argc = viewU8[0];
     const rc = argc ? [] : null;
     if(argc){
-      const typeIds = [];
-      let offset = 1, i, n, v;
-      for(i = 0; i < argc; ++i, ++offset){
-        typeIds.push(getTypeIdById(viewU8[offset]));
-      }
-      for(i = 0; i < argc; ++i){
-        const t = typeIds[i];
+      let offset = 1 + argc, n, v;
+      for(let i = 0; i < argc; ++i){
+        const t = getTypeIdById(viewU8[i+1]);
         if(t.getter){
           v = viewDV[t.getter](offset, state.littleEndian);
           offset += t.size;
@@ -15088,22 +15085,17 @@ const initS11n = function(){
      If passed no arguments then it zeroes out the serialization
      state.
   */
-  state.s11n.serialize = function(...args){
+  state.s11n.serialize = (...args)=>state.s11n.serializeArgs(args);
+  /* opRun() already has an argument array. Reuse it directly. */
+  state.s11n.serializeArgs = function(args){
     if(args.length){
       //log("serialize():",args);
-      const typeIds = [];
-      let i = 0, offset = 1;
       viewU8[0] = args.length & 0xff /* header = # of args */;
-      for(; i < args.length; ++i, ++offset){
-        /* Write the TypeIds.id value into the next args.length
-           bytes. */
-        typeIds.push(getTypeId(args[i]));
-        viewU8[offset] = typeIds[i].id;
-      }
-      for(i = 0; i < args.length; ++i) {
-        /* Deserialize the following bytes based on their
-           corresponding TypeIds.id from the header. */
-        const t = typeIds[i];
+      /* Fill the type header and the payload in one pass. */
+      let offset = 1 + args.length;
+      for(let i = 0; i < args.length; ++i){
+        const t = getTypeId(args[i]);
+        viewU8[i+1] = t.id;
         if(t.setter){
           viewDV[t.setter](offset, args[i], state.littleEndian);
           offset += t.size;
