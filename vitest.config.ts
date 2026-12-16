@@ -1,5 +1,6 @@
 import { defineConfig, type ViteUserConfig } from 'vitest/config';
 import { playwright } from '@vitest/browser-playwright';
+import { sqliteWasmLoader } from './scripts/sqlite-wasm-loader.ts';
 
 const browserIsolationHeaders = {
   'Cross-Origin-Embedder-Policy': 'require-corp',
@@ -8,6 +9,7 @@ const browserIsolationHeaders = {
 
 const vitestConfig: ViteUserConfig = defineConfig({
   plugins: [
+    sqliteWasmLoader(),
     {
       name: 'configure-response-headers',
       configureServer: (server) => {

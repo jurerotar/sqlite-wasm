@@ -10,7 +10,8 @@ npm run build
 ```
 
 The package build uses the SQLite Wasm binaries already included in `src/bin` and writes the package
-files to `dist`.
+files to `dist`. The package build applies the loader customizations during bundling. The files in
+`src/bin` come directly from SQLite's npm archive.
 
 Start an example with its `dev:*` script, for example:
 

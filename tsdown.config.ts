@@ -1,9 +1,11 @@
 import { defineConfig, type UserConfig } from 'tsdown';
 import { copyFileSync, rmSync } from 'node:fs';
+import { sqliteWasmLoader } from './scripts/sqlite-wasm-loader.ts';
 
 const tsdownConfig: UserConfig[] = [
   defineConfig({
     target: 'es2023',
+    plugins: [sqliteWasmLoader()],
     entry: {
       index: 'src/browser.ts',
       node: 'src/node.ts',
