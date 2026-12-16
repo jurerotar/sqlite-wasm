@@ -2770,7 +2770,7 @@ const WhWasmUtilInstaller = function WhWasmUtilInstaller(target){
     ('ir', __ptrIR)
     ('coerce', __asPtrType)
     ('add', __ptrAdd)
-    ('addn', (4===__ptrIR) ? __ptrAdd : (...args)=>Number(__ptrAdd(...args)));
+    ('addn', (4===__ptrSize) ? __ptrAdd : (...args)=>Number(__ptrAdd(...args)));
   }
 
   if(!target.exports){
@@ -3859,12 +3859,14 @@ const WhWasmUtilInstaller = function WhWasmUtilInstaller(target){
   */
   target.scopedAllocPop = function(state){
     __affirmAlloc(target, 'scopedAllocPop');
-    const n = arguments.length
-          ? cache.scopedAlloc.indexOf(state)
-          : cache.scopedAlloc.length-1;
-    if(n<0) toss('Invalid state object for scopedAllocPop().');
-    if(0 === arguments.length) state = cache.scopedAlloc[n];
-    cache.scopedAlloc.splice(n, 1);
+    const stack = cache.scopedAlloc;
+    if(stack.length && (!arguments.length || stack[stack.length-1]===state)){
+      state = stack.pop();
+    }else{
+      const n = stack.indexOf(state);
+      if(n<0) toss('Invalid state object for scopedAllocPop().');
+      stack.splice(n, 1);
+    }
     let li = state.func;
     while( li.length ){
       try{target.uninstallFunction(li.pop())}
@@ -4112,7 +4114,7 @@ const WhWasmUtilInstaller = function WhWasmUtilInstaller(target){
     .set('i32', (i)=>i|0)
     .set('i16', (i)=>((i | 0) & 0xFFFF))
     .set('i8', (i)=>((i | 0) & 0xFF))
-    .set('f32', (i)=>Number(i).valueOf())
+    .set('f32', (i)=>Number(i))
     .set('float', xArg.get('f32'))
     .set('f64', xArg.get('f32'))
     .set('double', xArg.get('f64'))
@@ -8812,9 +8814,18 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
                difference is not noticeable for small data sets but
                becomes human-perceivable when enough rows are
                involved. */
-            const row = stmt.get([]);
+            const names = cache.columnNames;
             const rv = Object.create(null);
-            for( const i in cache.columnNames ) rv[cache.columnNames[i]] = row[i];
+            if(cache.externalNames){
+              /* A caller-provided array can contain extra keys or be
+                 modified by a callback between rows. */
+              const row = stmt.get([]);
+              for(const i in names) rv[names[i]] = row[i];
+            }else{
+              for(let i = 0; i < names.length; ++i){
+                rv[names[i]] = __stmtGetColumn(stmt, i);
+              }
+            }
             return rv;
           };
           break;
@@ -8839,12 +8850,18 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
                having so many options is unnecessary and likely to
                cause confusion. */
             const $colName = opt.rowMode.substr(1);
+            let columnIndex;
             out.cbArg = (stmt)=>{
-              const rc = stmt.get(Object.create(null))[$colName];
-              return (undefined===rc)
-                ? toss3(capi.SQLITE_NOTFOUND,
-                        "exec(): unknown result column:",$colName)
-                : rc;
+              /* Resolve after the first step. Duplicate names use the
+                 last column, as in object row mode. */
+              if(undefined===columnIndex){
+                columnIndex = stmt.getColumnNames([]).lastIndexOf($colName);
+                if(columnIndex<0){
+                  toss3(capi.SQLITE_NOTFOUND,
+                        "exec(): unknown result column:",$colName);
+                }
+              }
+              return __stmtGetColumn(stmt, columnIndex);
             };
             break;
           }
@@ -8858,10 +8875,10 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      Internal impl of the DB.selectValue(), selectArray(), and
      selectObject() methods.
   */
-  const __selectFirstRow = (db, sql, bind, ...getArgs)=>{
+  const __selectFirstRow = (db, sql, bind, ndx, asType)=>{
     const stmt = db.prepare(sql);
     try {
-      const rc = stmt.bind(bind).step() ? stmt.get(...getArgs) : undefined;
+      const rc = stmt.bind(bind).step() ? stmt.get(ndx, asType) : undefined;
       stmt.reset(/*for INSERT...RETURNING locking case
                    https://sqlite.org/forum/forumpost/c411b3a9143d02dce */);
       return rc;
@@ -8897,7 +8914,7 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
           if(wasm.bigIntEnabled){
             const rc = capi.sqlite3_column_int64(stmt.pointer, ndx);
             if(rc>=Number.MIN_SAFE_INTEGER && rc<=Number.MAX_SAFE_INTEGER){
-              return Number(rc).valueOf();
+              return Number(rc);
             }
             return rc;
           }else{
@@ -8915,12 +8932,9 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
         case capi.SQLITE_BLOB: {
           const n = capi.sqlite3_column_bytes(stmt.pointer, ndx),
                 ptr = capi.sqlite3_column_blob(stmt.pointer, ndx),
-                rc = new Uint8Array(n);
-          if(n){
-            rc.set(wasm.heap8u().slice(Number(ptr), Number(ptr)+n), 0);
-            if(stmt.db._blobXfer instanceof Array){
-              stmt.db._blobXfer.push(rc.buffer);
-            }
+                rc = wasm.heap8u().slice(Number(ptr), Number(ptr)+n);
+          if(n && stmt.db._blobXfer instanceof Array){
+            stmt.db._blobXfer.push(rc.buffer);
           }
           return rc;
         }
@@ -9410,7 +9424,7 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
           if(evalFirstResult && stmt.columnCount){
             /* Only forward SELECT-style results for the FIRST query
                in the SQL which potentially has them. */
-            let gotColNames = Array.isArray(
+            let needColNames = Array.isArray(
               opt.columnNames
               /* As reported in
                  https://sqlite.org/forum/forumpost/7774b773937cbe0a
@@ -9418,14 +9432,16 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
                  after the first step() (if we step() at all) because
                  a schema change between the prepare() and step(), via
                  another connection, may invalidate the column count
-                 and names. */) ? 0 : 1;
+                 and names. */);
             evalFirstResult = false;
             if(arg.cbArg || resultRows){
               const cbArgCache = Object.create(null)
               /* 2nd arg for arg.cbArg, used by (at least) row-to-object
                  converter */;
               for( ; stmt.step(); __execLock.delete(stmt) ){
-                if(0===gotColNames++){
+                if(needColNames){
+                  needColNames = false;
+                  cbArgCache.externalNames = true;
                   stmt.getColumnNames(cbArgCache.columnNames = (opt.columnNames || []));
                 }
                 __execLock.add(stmt);
@@ -9437,7 +9453,7 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
               }
               __execLock.delete(stmt);
             }
-            if(0===gotColNames){
+            if(needColNames){
               /* opt.columnNames was provided but we visited no result rows */
               stmt.getColumnNames(opt.columnNames);
             }
@@ -13745,11 +13761,6 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
         return cache.storagePool[this.names[this.rowid]];
       }
     });
-    Object.assign(Object.create(ProtoCursor),{
-      rowid: 0,
-      names: Object.keys(cache.storagePool)
-        .filter(v=>!cache.rxJournalSuffix.test(v))
-    });
     const cursorState = function(cursor, reset){
       const o = (cursor instanceof capi.sqlite3_vtab_cursor)
             ? cursor
@@ -15038,7 +15049,6 @@ const initS11n = function(){
      is cleared after deserialization.
   */
   state.s11n.deserialize = function(clear=false){
-    const t = performance.now();
     const argc = viewU8[0];
     const rc = argc ? [] : null;
     if(argc){
@@ -15079,7 +15089,6 @@ const initS11n = function(){
      state.
   */
   state.s11n.serialize = function(...args){
-    const t = performance.now();
     if(args.length){
       //log("serialize():",args);
       const typeIds = [];
