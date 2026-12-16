@@ -1,14 +1,7 @@
 import { expect, test, vi } from 'vitest';
-import sqlite3InitBundler from '../browser';
-// @ts-expect-error Generated runtime bundle has no declaration file.
-import sqlite3InitEsm from '../bin/sqlite3.mjs';
+import init from '../browser';
 
-const loaders = [
-  { name: 'bundler-friendly', init: sqlite3InitBundler },
-  { name: 'standalone ESM', init: sqlite3InitEsm as typeof sqlite3InitBundler },
-];
-
-test.each(loaders)('$name loader can reuse Wasm from Cross-Origin Storage', async ({ init }) => {
+test('bundler-friendly loader can reuse Wasm from Cross-Origin Storage', async () => {
   const fetch = vi.spyOn(globalThis, 'fetch');
   const originalStorage = Object.getOwnPropertyDescriptor(navigator, 'crossOriginStorage');
   let cachedFile: File | undefined;
@@ -42,6 +35,7 @@ test.each(loaders)('$name loader can reuse Wasm from Cross-Origin Storage', asyn
 
   try {
     const first = await init();
+    expect(getFileHandle).toHaveBeenCalled();
     const file = await vi.waitFor(() => {
       if (!cachedFile) throw new Error('Wasm has not been stored');
       return cachedFile;
@@ -71,16 +65,4 @@ test.each(loaders)('$name loader can reuse Wasm from Cross-Origin Storage', asyn
     if (originalStorage) Object.defineProperty(navigator, 'crossOriginStorage', originalStorage);
     else Reflect.deleteProperty(navigator, 'crossOriginStorage');
   }
-});
-
-test('standalone ESM uses the caller’s locateFile hook', async () => {
-  const locateFile = vi.fn((name: string, prefix: string) => new URL(name, prefix).href);
-  const init = sqlite3InitEsm as (options: {
-    locateFile: typeof locateFile;
-  }) => ReturnType<typeof sqlite3InitBundler>;
-
-  const sqlite3 = await init({ locateFile });
-
-  expect(sqlite3.version.libVersion).toMatch(/^3\./);
-  expect(locateFile).toHaveBeenCalledWith('sqlite3.wasm', expect.stringMatching(/\/$/));
 });

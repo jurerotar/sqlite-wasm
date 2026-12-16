@@ -94,6 +94,11 @@ var sqlite3InitModule = (()=>{
 */
 /* END FILE: api/pre-js.js. */
 /* BEGIN FILE: loader-body.c-pp.js (see loader-head.c-pp.js) */
+    /* The directory, with trailing '/', from which to load sqlite3.wasm
+       if neither Module.locateFile() nor Module.instantiateWasm() is
+       set. */
+    let scriptDirectory = '';
+    scriptDirectory = new URL('.', import.meta.url).href;
     let wasmExports, wasmMemory;
     {
       const toNum = (p)=>Number(p) /* p may be a BigInt in 64-bit builds */;
@@ -164,6 +169,9 @@ var sqlite3InitModule = (()=>{
         env['wasm_' + f] = Math[f];
       }
       const imports = {env};
+      const locate = (path)=>Module['locateFile']
+            ? Module['locateFile'](path, scriptDirectory)
+            : scriptDirectory + path;
       let instance;
       if( Module['instantiateWasm'] ){
         /* Same interface as Emscripten's Module.instantiateWasm():
@@ -12052,8 +12060,14 @@ try{
     Object.create(null),
     /** The WASM-environment-dependent configuration for sqlite3ApiBootstrap() */
     {
-      memory: wasmMemory,
-      exports: wasmExports
+      memory: ('undefined'!==typeof wasmMemory)
+        ? wasmMemory
+        : EmscriptenModule['wasmMemory'],
+      exports: ('undefined'!==typeof wasmExports)
+        ? wasmExports /* emscripten >=3.1.44 */
+        : (Object.prototype.hasOwnProperty.call(EmscriptenModule,'wasmExports')
+           ? EmscriptenModule['wasmExports']
+           : EmscriptenModule['asm']/* emscripten <=3.1.43 */)
     },
     sqlite3ApiBootstrap.defaultConfig, // default options
     globalThis.sqlite3ApiConfig ?? {} // optional client-provided options
@@ -12125,6 +12139,23 @@ export default
     urlParams:  globalThis?.location?.href
       ? new URL(globalThis.location.href).searchParams
       : new URLSearchParams()
+    /*
+      It is literally impossible to reliably get the name of _this_ script
+      at runtime, so impossible to reliably derive X.wasm from script name
+      X.js. (This is apparently why Emscripten hard-codes the name of the
+      wasm file into their output.)  Thus we need, at build-time, to set
+      the name of the WASM file which our custom instantiateWasm() should to
+      load. The build process populates this.
+
+      The primary reason we do this is because disparate builds
+      usually result in different JS but identical WASM files. To
+      avoid, e.g., that we have to ship two separate WASM files for
+      vanilla and ESM builds, we rewire all builds which produce
+      identical binaries to use a single copy of those binaries.
+
+      Module.instantiateWasm() is found in pre-js.c-pp.js.
+    */
+    ,wasmFilename: 'sqlite3.wasm' /* replaced by the build process */
   });
   sIMS.debugModule =
     sIMS.urlParams.has('sqlite3.debugModule')
@@ -12183,6 +12214,8 @@ export default
        See pre-js.c-pp.js [tag:locateFile] for the details and a link
        to the relevant discussion.
     */
+    sIMS.emscriptenLocateFile = args[0]?.locateFile;
+    sIMS.emscriptenInstantiateWasm = args[0]?.instantiateWasm;
     return originalInit(...args).then((EmscriptenModule)=>{
       sIMS.debugModule("sqlite3InitModule() sIMS =",sIMS);
       sIMS.debugModule("sqlite3InitModule() EmscriptenModule =",EmscriptenModule);
