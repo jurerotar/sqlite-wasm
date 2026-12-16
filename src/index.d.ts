@@ -2556,7 +2556,7 @@ export type Sqlite3Static = {
 };
 
 /**
- * A function installed by Emscripten to load and initialize the module.
+ * Loads and initializes the SQLite Wasm module.
  *
  * NOTE: The omission of the function parameter list from this declaration is
  * intentional. Please do not reintroduce the removed details. See
@@ -8143,11 +8143,8 @@ export type CAPI = {
   sqlite3_js_kvvfs_size: (which?: string) => Sqlite3Result;
 
   /**
-   * If the current environment supports the POSIX file APIs, this routine
-   * creates (or overwrites) the given file using those APIs. This is primarily
-   * intended for use in Emscripten-based builds where the POSIX APIs are
-   * transparently proxied by an in-memory virtual filesystem. It may behave
-   * differently in other environments.
+   * Creates or overwrites a file in the default in-memory filesystem. This
+   * filesystem lives in the Wasm heap and lasts for the module instance.
    *
    * The first argument must be either a JS string or WASM C-string holding the
    * filename. Note that this routine does not create intermediary directories
