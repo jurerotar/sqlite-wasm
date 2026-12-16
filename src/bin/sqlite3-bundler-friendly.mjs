@@ -3828,7 +3828,7 @@ const WhWasmUtilInstaller = function WhWasmUtilInstaller(target){
    */
   target.scopedAllocPush = function(){
     __affirmAlloc(target, 'scopedAllocPush');
-    const a = {__proto__: null, ptr: [], func: []};
+    const a = nu({ptr:[], func:[]});
     cache.scopedAlloc.push(a);
     return a;
   };
