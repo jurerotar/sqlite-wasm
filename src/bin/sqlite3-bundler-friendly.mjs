@@ -37,51 +37,11 @@
 
   ***********************************************************************
 
-  loader-head.c-pp.js, loader-body.c-pp.js and loader-tail.js replace
-  the Emscripten-generated module loader in builds which do not use
-  Emscripten. They produce the same shape of code as Emscripten's
-  -sMODULARIZE output so that pre-js.c-pp.js, the post-js files, and
-  extern-post-js.c-pp.js work unchanged:
-
-    var sqlite3InitModule = (()=>{
-      return async function(moduleArg = {}){
-        var Module = moduleArg;
-        ... pre-js ...         (may install Module.locateFile/instantiateWasm)
-        ... loader-body ...    (loads sqlite3.wasm: wasmExports, wasmMemory)
-        ... post-js ...        (installs Module.runSQLite3PostLoadInit)
-        return Module;         (loader-tail.js)
-      };
-    })();
-    ... extern-post-js ...     (replaces sqlite3InitModule)
-
-  The resulting function resolves to the Module object, which
-  extern-post-js.c-pp.js then hands to Module.runSQLite3PostLoadInit().
+  Load sqlite3.wasm and bootstrap the SQLite API for ES module bundlers.
 */
 var sqlite3InitModule = (()=>{
   return async function(moduleArg = {}){
     var Module = moduleArg;
-/**
-   BEGIN FILE: api/pre-js.js
-
-   This file is intended to be prepended to the sqlite3.js build using
-   Emscripten's --pre-js=THIS_FILE flag (or equivalent). It is run
-   from inside of sqlite3InitModule(), after Emscripten's Module is
-   defined, but early enough that we can ammend, or even outright
-   replace, Module from here.
-
-   Because this runs in-between Emscripten's own bootstrapping and
-   Emscripten's main work, we must be careful with file-local symbol
-   names. e.g. don't overwrite anything Emscripten defines and do not
-   use 'const' for local symbols which Emscripten might try to use for
-   itself. i.e. try to keep file-local symbol names obnoxiously
-   collision-resistant.
-*/
-/**
-   This file was preprocessed using:
-
-   ./c-pp -o ./bld/pre-js.bundler.js -@policy=error -Dtarget:es6-module -Dtarget:es6-bundler-friendly -Dsqlite3.wasm.base64=./jswasm/sqlite3.wasm -DModule.instantiateWasm api/pre-js.c-pp.js
-*/
-/* END FILE: api/pre-js.js. */
 /* BEGIN FILE: loader-body.c-pp.js (see loader-head.c-pp.js) */
     let wasmExports, wasmMemory;
     {
@@ -117,36 +77,8 @@ var sqlite3InitModule = (()=>{
           }
           return 0;
         },
-        wasm_fmod: (x, y)=>x % y,
-        /* Append n bytes at p to the output buffer of file descriptor
-           fd (1=stdout, 2=stderr) and emit any complete lines via
-           Module.print() resp. Module.printErr().  If n is 0, emit
-           any partial line.  Only test programs and builds with
-           assert() enabled import this. */
-        wasm_write: (fd, p, n)=>{
-          const out = (2===fd)
-                ? (Module['printErr'] || console.error.bind(console))
-                : (Module['print'] || console.log.bind(console));
-          const b = (outBuf[fd] ??= {s: '', td: new TextDecoder()});
-          p = toNum(p); n = toNum(n);
-          if( n ){
-            b.s += b.td.decode(heap8u().slice(p, p + n), {stream: true});
-            let i;
-            while( (i = b.s.indexOf('\n')) >= 0 ){
-              out(b.s.slice(0, i));
-              b.s = b.s.slice(i + 1);
-            }
-          }else if( b.s ){
-            out(b.s);
-            b.s = '';
-          }
-        },
-        /* exit(): only test programs import this. */
-        wasm_exit: (rc)=>{
-          throw new Error("WASM program called exit("+rc+")");
-        }
+        wasm_fmod: (x, y)=>x % y
       };
-      const outBuf = [];
       for(const f of ['acos','acosh','asin','asinh','atan','atanh','cos',
                       'cosh','exp','log','log10','log2','sin','sinh',
                       'tan','tanh','atan2','pow']){
@@ -155,10 +87,7 @@ var sqlite3InitModule = (()=>{
       const imports = {env};
       let instance;
       if( Module['instantiateWasm'] ){
-        /* Same interface as Emscripten's Module.instantiateWasm():
-           instantiateWasm(imports, onSuccess(instance, module)).
-           pre-js.c-pp.js installs one of these and forwards to a
-           client-provided one if there is one. */
+        /* A caller may supply instantiateWasm(imports, onSuccess). */
         instance = await new Promise((resolve, reject)=>{
           try{
             const rv = Module['instantiateWasm'](imports, resolve);
@@ -196,25 +125,13 @@ var sqlite3InitModule = (()=>{
     }
 /* END FILE: loader-body.c-pp.js */
 /**
-   post-js-header.js is to be prepended to other code to create
-   post-js.js for use with Emscripten's --post-js flag, so it gets
-   injected in the earliest stages of sqlite3InitModule().
-
-   Running this function will bootstrap the library and return
-   a Promise to the sqlite3 namespace object.
-
-   In the canonical builds, this gets called by extern-post-js.c-pp.js
+   Bootstrap SQLite after the Wasm instance is ready.
 */
 Module.runSQLite3PostLoadInit = async function(
   sqlite3InitScriptInfo,
   EmscriptenModule/*the Emscripten-style module object*/,
   sqlite3IsUnderTest
 ){
-  /** ^^^ Don't use Module.postRun, as that runs a different time
-      depending on whether this file is built with emcc 3.1.x or
-      4.0.x. This function name is intentionally obnoxiously verbose to
-      ensure that we don't collide with current and future Emscripten
-      symbol names. */
   'use strict';
   delete EmscriptenModule.runSQLite3PostLoadInit;
   //console.warn("This is the start of Module.runSQLite3PostLoadInit()");
@@ -2411,36 +2328,12 @@ const sqlite3ApiBootstrap = async function sqlite3ApiBootstrap(
     sqlite3InitScriptInfo.debugModule(
       "sqlite3ApiBootstrap() complete", sqlite3
     );
-    sqlite3.scriptInfo
-    /* Used by some async init code. As of 2025-11-15 this is still
-       in use by the OPFS VFS for locating its worker. In non-Emscripten
-       builds, this would need to be injected in somewhere to get
-       that VFS loading. */ = sqlite3InitScriptInfo;
+    /* The OPFS VFS uses sqlite3Dir to locate its worker. */
+    sqlite3.scriptInfo = sqlite3InitScriptInfo;
   }
   if( sqlite3.__isUnderTest ){
     if( 'undefined'!==typeof EmscriptenModule ){
       sqlite3.config.emscripten = EmscriptenModule;
-    }
-    /*
-      The problem with exposing these pieces (in non-testing runs) via
-      sqlite3.wasm is that it exposes non-SQLite pieces to the
-      clients, who may come to expect it to remain. _We_ only have
-      these data because we've overridden Emscripten's wasm file
-      loader, and if we lose that capability for some reason then
-      we'll lose access to this metadata.
-
-      These data are interesting for exploring how the wasm/JS pieces
-      connect, e.g. for exploring exactly what Emscripten imports into
-      WASM from its JS glue, but it's not SQLite-related and is not
-      required for the library to work.
-    */
-    const iw = sqlite3.scriptInfo?.instantiateWasm;
-    if( iw ){
-      /* Metadata injected by the custom Module.instantiateWasm()
-         in pre-js.c-pp.js. */
-      sqlite3.wasm.module = iw.module;
-      sqlite3.wasm.instance = iw.instance;
-      sqlite3.wasm.imports = iw.imports;
     }
   }
 
@@ -17407,13 +17300,6 @@ sqlite3ApiBootstrap.initializersAsync.push(async (sqlite3)=>{
   In terms of amalgamation code placement, this file is appended
   immediately after the final sqlite3-api-*.js piece. Those files
   cooperate to prepare sqlite3ApiBootstrap() and this file calls it.
-  It is run within a context which gives it access to Emscripten's
-  Module object, after sqlite3.wasm is loaded but before
-  sqlite3ApiBootstrap() has been called.
-
-  Because this code resides (after building) inside the function
-  installed by post-js-header.js, it has access to state set up by
-  pre-js.c-pp.js and friends.
 */
 try{
   /* We are in the closing block of Module.runSQLite3PostLoadInit(),
@@ -17434,19 +17320,7 @@ try{
 
   sqlite3InitScriptInfo.debugModule("Bootstrapping lib config", bootstrapConfig);
 
-  /**
-     For purposes of the Emscripten build, call sqlite3ApiBootstrap().
-     Ideally clients should be able to inject their own config here,
-     but that's not practical in this particular build constellation
-     because of the order everything happens in.  Clients may either
-     define globalThis.sqlite3ApiConfig or modify
-     sqlite3ApiBootstrap.defaultConfig to tweak the default
-     configuration used by a no-args call to sqlite3ApiBootstrap(),
-     but must have first loaded their WASM module in order to be able
-     to provide the necessary configuration state.
-  */
-  const p = sqlite3ApiBootstrap(bootstrapConfig);
-  return p /* the eventual result of sqlite3InitModule() */;
+  return sqlite3ApiBootstrap(bootstrapConfig);
 }catch(e){
   console.error("sqlite3ApiBootstrap() error:",e);
   throw e;
@@ -17463,38 +17337,13 @@ try{
 
 export default
 (function(){
-  //console.warn("this is extern-post-js");
-  /**
-     In order to hide the sqlite3InitModule()'s resulting
-     Emscripten module from downstream clients (and simplify our
-     documentation by being able to elide those details), we hide that
-     function and expose a hand-written sqlite3InitModule() to return
-     the sqlite3 object (most of the time).
-  */
   const originalInit = sqlite3InitModule;
   if(!originalInit){
-    throw new Error("Expecting sqlite3InitModule to be defined by the Emscripten build.");
+    throw new Error("Expected sqlite3InitModule to be defined by the Wasm loader.");
   }
-  /**
-     sIMS => sqlite3InitModuleState
-
-     We need to add some state which our custom Module.locateFile()
-     can see, but an Emscripten limitation currently prevents us from
-     attaching it to the sqlite3InitModule function object:
-
-     https://github.com/emscripten-core/emscripten/issues/18071
-
-     The only(?) current workaround is to temporarily stash this state
-     into the global scope and delete it when sqlite3InitModule()
-     is called.
-
-     This state is consumed by pre-js.c-pp.js. That file lives above
-     this one in the built JS module but it's executed after this one.
-  */
+  /* Script settings for debug logging and OPFS worker resolution. */
   const sIMS = Object.assign(Object.create(null),{
     moduleScript: globalThis?.document?.currentScript,
-    isWorker: ('undefined' !== typeof WorkerGlobalScope),
-    location: globalThis?.location,
     urlParams:  globalThis?.location?.href
       ? new URL(globalThis.location.href).searchParams
       : new URLSearchParams()
@@ -17542,20 +17391,7 @@ export default
     sIMS.sqlite3Dir = li.join('/') + '/';
   }
 
-  /** The replacement for Emscripten-generated sqlite3InitModule(). */
   const sIM = sqlite3InitModule = function ff(...args){
-    //console.warn("Using replaced sqlite3InitModule()",globalThis.location);
-    /**
-       Conventionally, the first argument to an Emscripten-generated
-       module init function is a client-provided Object which
-       overrides the Module object. Because we cannot offer any sort
-       of API stability for that, we have historically not processed
-       or accepted any arguments. As a "back door" we offer selective
-       overrides of some options, as handled below via args[0].
-
-       See pre-js.c-pp.js [tag:locateFile] for the details and a link
-       to the relevant discussion.
-    */
     return originalInit(...args).then((EmscriptenModule)=>{
       sIMS.debugModule("sqlite3InitModule() sIMS =",sIMS);
       sIMS.debugModule("sqlite3InitModule() EmscriptenModule =",EmscriptenModule);
@@ -17571,12 +17407,6 @@ export default
       throw e;
     });
   };
-  if( sIMS.moduleScript?.src ){
-    /* Record this script's directory part */
-    const src = sIMS.moduleScript.src.split('/');
-    src.pop();
-    sIMS.scriptDir = src.join('/') + '/';
-  }
   sIMS.debugModule('extern-post-js.c-pp.js sqlite3InitModuleState =',sIMS);
   return sIM;
 })();
