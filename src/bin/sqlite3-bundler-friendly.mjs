@@ -39,9 +39,8 @@
 
   Load sqlite3.wasm and bootstrap the SQLite API for ES module bundlers.
 */
-var sqlite3InitModule = (()=>{
-  return async function(moduleArg = {}){
-    var Module = moduleArg;
+const sqlite3InitModule = (()=>{
+  return async function(Module = {}){
 /* BEGIN FILE: loader-body.c-pp.js (see loader-head.c-pp.js) */
     let wasmExports, wasmMemory;
     {
@@ -134,7 +133,6 @@ Module.runSQLite3PostLoadInit = async function(
 ){
   'use strict';
   delete EmscriptenModule.runSQLite3PostLoadInit;
-  //console.warn("This is the start of Module.runSQLite3PostLoadInit()");
   /* Post-build, this function will contain at least the following:
 
      - post-js-header.js               => this file
@@ -2324,13 +2322,11 @@ const sqlite3ApiBootstrap = async function sqlite3ApiBootstrap(
   }
   delete sqlite3ApiBootstrap.initializers;
   sqlite3ApiBootstrap.sqlite3 = sqlite3;
-  if( 'undefined'!==typeof sqlite3InitScriptInfo/* from post-js-header.js */ ){
-    sqlite3InitScriptInfo.debugModule(
-      "sqlite3ApiBootstrap() complete", sqlite3
-    );
-    /* The OPFS VFS uses sqlite3Dir to locate its worker. */
-    sqlite3.scriptInfo = sqlite3InitScriptInfo;
-  }
+  sqlite3InitScriptInfo.debugModule(
+    "sqlite3ApiBootstrap() complete", sqlite3
+  );
+  /* The OPFS VFS uses sqlite3Dir to locate its worker. */
+  sqlite3.scriptInfo = sqlite3InitScriptInfo;
   if( sqlite3.__isUnderTest ){
     if( 'undefined'!==typeof EmscriptenModule ){
       sqlite3.config.emscripten = EmscriptenModule;
@@ -2345,14 +2341,11 @@ const sqlite3ApiBootstrap = async function sqlite3ApiBootstrap(
   delete globalThis.sqlite3ApiConfig;
   delete sqlite3ApiBootstrap.defaultConfig;
   return sqlite3.asyncPostInit().then((s)=>{
-    if( 'undefined'!==typeof sqlite3InitScriptInfo/* from post-js-header.js */ ){
-      sqlite3InitScriptInfo.debugModule(
-        "sqlite3.asyncPostInit() complete", s
-      );
-    }
+    sqlite3InitScriptInfo.debugModule(
+      "sqlite3.asyncPostInit() complete", s
+    );
     delete s.asyncPostInit;
     delete s.scriptInfo;
-    delete s.emscripten;
     return s;
   });
 }/*sqlite3ApiBootstrap()*/;
@@ -16294,7 +16287,6 @@ sqlite3ApiBootstrap.initializers.push(function(sqlite3){
       this.#apBody.fill(0, enc.written, HEADER_MAX_PATH_SIZE);
       this.#dvBody.setUint32(HEADER_OFFSET_FLAGS, flags);
       const digest = this.computeDigest(this.#apBody, flags);
-      //console.warn("setClientPath(",path,") digest",digest);
       sah.write(this.#apBody, {at: 0});
       if(nameToRemove){
         /* The placement of this is very specific: between the above
@@ -17326,9 +17318,7 @@ try{
   throw e;
 }
 
-//console.warn("This is the end of the Module.runSQLite3PostLoadInit handler.");
 }/*Module.runSQLite3PostLoadInit(...)*/;
-//console.warn("This is the end of the setup of the (pending) Module.runSQLite3PostLoadInit");
 /* BEGIN FILE: loader-tail.js (see loader-head.c-pp.js) */
     return Module;
   };
@@ -17337,10 +17327,6 @@ try{
 
 export default
 (function(){
-  const originalInit = sqlite3InitModule;
-  if(!originalInit){
-    throw new Error("Expected sqlite3InitModule to be defined by the Wasm loader.");
-  }
   /* Script settings for debug logging and OPFS worker resolution. */
   const sIMS = Object.assign(Object.create(null),{
     moduleScript: globalThis?.document?.currentScript,
@@ -17369,7 +17355,6 @@ export default
   */
   const getPathArgument = (key)=>{
     const s = sIMS.urlParams.get(key);
-    //console.warn("sIMS.getPathArgument(",key,")",s);
     if( !s ) return s;
     if( s.indexOf(':')>=0 || s.indexOf('//')>=0 || s.indexOf('\\')>=0 ){
       console.warn(
@@ -17391,8 +17376,8 @@ export default
     sIMS.sqlite3Dir = li.join('/') + '/';
   }
 
-  const sIM = sqlite3InitModule = function ff(...args){
-    return originalInit(...args).then((EmscriptenModule)=>{
+  const sIM = function ff(...args){
+    return sqlite3InitModule(...args).then((EmscriptenModule)=>{
       sIMS.debugModule("sqlite3InitModule() sIMS =",sIMS);
       sIMS.debugModule("sqlite3InitModule() EmscriptenModule =",EmscriptenModule);
       const s = EmscriptenModule.runSQLite3PostLoadInit(
