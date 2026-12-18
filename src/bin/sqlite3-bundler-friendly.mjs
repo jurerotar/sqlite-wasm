@@ -21,7 +21,7 @@
 **
 ** SQLITE_VERSION "3.56.0"
 ** SQLITE_VERSION_NUMBER 3056000
-** SQLITE_SOURCE_ID "2026-12-16 01:00:02 dbc72d806d04674efe1bfae212b44e9d480986feaf1d875a40f025b12c24e489"
+** SQLITE_SOURCE_ID "2026-12-18 05:52:08 22364f84c19c674f489a051c6b63c439bbd80211d8e9e6003a7c4b86ed5441b9"
 **
 ** Compiler: clang version 23.1.6-wasi-sdk (https://github.com/llvm/llvm-project 5b10d2d74929eae78912771222c9855af97496f4)
 */
@@ -57,9 +57,21 @@
   The resulting function resolves to the Module object, which
   extern-post-js.c-pp.js then hands to Module.runSQLite3PostLoadInit().
 */
-var sqlite3InitModule = (()=>{
-  return async function(moduleArg = {}){
-    var Module = moduleArg;
+var sqlite3InitModule =
+    /* ^^^ FIXME (related to notes below): this currently breaks if
+       we use 'let' or 'const'. */
+    (function
+     /* TODO: remove the reassignment of sqlite3InitModule done in a
+        later step and give this function a local name. The current
+        structure is a limitation inherited from
+
+        https://github.com/emscripten-core/emscripten/issues/18071
+
+        which we can work around now that we can name this function.
+        Doing so right now breaks the build, though */
+     /*sqlite3InitModule*/(){
+  return async function(moduleArg = Object.create(null)){
+    const Module = moduleArg;
 /**
    BEGIN FILE: api/pre-js.js
 
@@ -79,7 +91,7 @@ var sqlite3InitModule = (()=>{
 /**
    This file was preprocessed using:
 
-   ./c-pp -o ./bld/pre-js.bundler.js -@policy=error -Dtarget:es6-module -Dtarget:es6-bundler-friendly -Dsqlite3.wasm.base64=./jswasm/sqlite3.wasm -DModule.instantiateWasm api/pre-js.c-pp.js
+   ./c-pp -o ./bld/pre-js.bundler.js -@policy=error -Dtarget:es6-module -Dtarget:es6-bundler-friendly -DModule.instantiateWasm api/pre-js.c-pp.js
 */
 /* END FILE: api/pre-js.js. */
 /* BEGIN FILE: loader-body.c-pp.js (see loader-head.c-pp.js) */
@@ -90,9 +102,11 @@ var sqlite3InitModule = (()=>{
     scriptDirectory = new URL('.', import.meta.url).href;
     let wasmExports, wasmMemory;
     {
-      const toNum = (p)=>Number(p) /* p may be a BigInt in 64-bit builds */;
+      const toNum = Number /* argument may be a BigInt in 64-bit builds */;
       const heap8u = ()=>new Uint8Array(wasmMemory.buffer);
       const env = {
+        /** Impls for a number of C functions historically provided as
+            imports to the WASM file by Emscripten. */
         /* Milliseconds since the epoch, for time() and friends. */
         wasm_now_ms: ()=>Date.now(),
         /* Populate the struct tm at pTm for time t (seconds since the
@@ -158,15 +172,10 @@ var sqlite3InitModule = (()=>{
         env['wasm_' + f] = Math[f];
       }
       const imports = {env};
-      const locate = (path)=>Module['locateFile']
-            ? Module['locateFile'](path, scriptDirectory)
-            : scriptDirectory + path;
       let instance;
       if( Module['instantiateWasm'] ){
         /* Same interface as Emscripten's Module.instantiateWasm():
-           instantiateWasm(imports, onSuccess(instance, module)).
-           pre-js.c-pp.js installs one of these and forwards to a
-           client-provided one if there is one. */
+           instantiateWasm(imports, onSuccess(instance, module)). */
         instance = await new Promise((resolve, reject)=>{
           try{
             const rv = Module['instantiateWasm'](imports, resolve);
@@ -268,7 +277,7 @@ Module.runSQLite3PostLoadInit = async function(
 **
 ** SQLITE_VERSION "3.56.0"
 ** SQLITE_VERSION_NUMBER 3056000
-** SQLITE_SOURCE_ID "2026-12-16 01:00:02 dbc72d806d04674efe1bfae212b44e9d480986feaf1d875a40f025b12c24e489"
+** SQLITE_SOURCE_ID "2026-12-18 05:52:08 22364f84c19c674f489a051c6b63c439bbd80211d8e9e6003a7c4b86ed5441b9"
 **
 ** Compiler: clang version 23.1.6-wasi-sdk (https://github.com/llvm/llvm-project 5b10d2d74929eae78912771222c9855af97496f4)
 */
@@ -2534,7 +2543,7 @@ sqlite3ApiBootstrap.defaultConfig = Object.create(null);
 */
 sqlite3ApiBootstrap.sqlite3 = undefined;
 sqlite3ApiBootstrap.initializers.push(function(sqlite3){
-  sqlite3.version = {"libVersion": "3.56.0", "libVersionNumber": 3056000, "sourceId": "2026-12-16 01:00:02 dbc72d806d04674efe1bfae212b44e9d480986feaf1d875a40f025b12c24e489","downloadVersion": 3560000,"scm":{ "sha3-256": "dbc72d806d04674efe1bfae212b44e9d480986feaf1d875a40f025b12c24e489","branch": "wasm-rework-2026","tags": "","datetime": "2026-12-16T01:00:02.107Z"}};
+  sqlite3.version = {"libVersion": "3.56.0", "libVersionNumber": 3056000, "sourceId": "2026-12-18 05:52:08 22364f84c19c674f489a051c6b63c439bbd80211d8e9e6003a7c4b86ed5441b9","downloadVersion": 3560000,"scm":{ "sha3-256": "22364f84c19c674f489a051c6b63c439bbd80211d8e9e6003a7c4b86ed5441b9","branch": "trunk","tags": "","datetime": "2026-12-18T05:52:08.922Z"}};
 });
 /**
   2022-07-08

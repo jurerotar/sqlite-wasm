@@ -4,8 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       sqlite_ref:
-        description: 'Full commit SHA from SQLite repository'
-        required: true
+        description: 'Full SQLite commit SHA (leave blank for latest trunk)'
+        type: string
+        required: false
 
 permissions: {}
 
@@ -23,10 +24,13 @@ jobs:
 
       - name: Resolve SQLite reference
         id: resolve-ref
+        env:
+          SQLITE_REF: ${{ inputs.sqlite_ref }}
         run: |
           SQLITE_REPO="https://github.com/sqlite/sqlite.git"
-          SQLITE_REF="${{ github.event.inputs.sqlite_ref }}"
-          if ! [[ "$SQLITE_REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
+          if [[ -z "$SQLITE_REF" ]]; then
+            SQLITE_REF=refs/heads/master
+          elif ! [[ "$SQLITE_REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
             echo "Expected a full 40-character commit SHA, got: '$SQLITE_REF'"
             exit 1
           fi
@@ -37,13 +41,13 @@ jobs:
           git -C "$SQLITE_TMP_DIR" remote add origin "$SQLITE_REPO"
 
           if ! git -C "$SQLITE_TMP_DIR" fetch --depth 1 origin "$SQLITE_REF"; then
-            echo "Commit SHA '$SQLITE_REF' was not fetchable from $SQLITE_REPO"
+            echo "SQLite ref '$SQLITE_REF' was not fetchable from $SQLITE_REPO"
             exit 1
           fi
 
           SQLITE_SHA=$(git -C "$SQLITE_TMP_DIR" rev-parse FETCH_HEAD)
 
-          echo "sqlite_ref=$SQLITE_REF" >> $GITHUB_OUTPUT
+          echo "Building $SQLITE_REF at $SQLITE_SHA"
           echo "sqlite_sha=$SQLITE_SHA" >> $GITHUB_OUTPUT
           echo "branch_name=update-sqlite-wasm-${SQLITE_SHA}" >> $GITHUB_OUTPUT
 
@@ -75,7 +79,7 @@ jobs:
         run: |
           mkdir -p src/bin
           docker run --rm \
-            -e SQLITE_REF="${{ steps.resolve-ref.outputs.sqlite_ref }}" \
+            -e SQLITE_REF="${{ steps.resolve-ref.outputs.sqlite_sha }}" \
             -e HOST_UID="$(id -u)" \
             -e HOST_GID="$(id -g)" \
             -v "$(pwd)/src/bin":/src/bin \
@@ -99,19 +103,18 @@ jobs:
         env:
           BRANCH_NAME: ${{ steps.resolve-ref.outputs.branch_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SQLITE_REF: ${{ steps.resolve-ref.outputs.sqlite_ref }}
           SQLITE_SHA: ${{ steps.resolve-ref.outputs.sqlite_sha }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git switch -c "$BRANCH_NAME"
-          git commit -m "chore: update SQLite Wasm binaries from ${SQLITE_REF} (${SQLITE_SHA})"
+          git commit -m "chore: update SQLite Wasm binaries from ${SQLITE_SHA}"
           gh auth setup-git
           git push origin "HEAD:${BRANCH_NAME}"
 
           cat > pr-body.md <<EOF
-          This PR updates the SQLite Wasm binaries in \`src/bin\` by building them from SQLite reference \`${SQLITE_REF}\` (commit \`${SQLITE_SHA}\`).
+          This PR updates the SQLite Wasm binaries in \`src/bin\` by building them from [SQLite commit \`${SQLITE_SHA}\`](https://github.com/sqlite/sqlite/commit/${SQLITE_SHA}) with WASI SDK Clang.
 
           Triggered by manual workflow dispatch.
           EOF
@@ -119,5 +122,5 @@ jobs:
           gh pr create \
             --base main \
             --head "$BRANCH_NAME" \
-            --title "chore: update SQLite Wasm binaries from ${SQLITE_REF}" \
+            --title "chore: update SQLite Wasm binaries from ${SQLITE_SHA}" \
             --body-file pr-body.md

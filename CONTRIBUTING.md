@@ -23,9 +23,7 @@ For the OPFS example, use `npm run dev:opfs`. Other examples have corresponding 
 
 ## Building the SQLite Wasm locally
 
-Use Docker to rebuild `src/bin` with WASI SDK Clang. The builder defaults to a pinned SQLite
-revision from `wasm-rework-2026`. To build another revision, pass `-e SQLITE_REF=<commit-sha>` to
-`docker run`. The revision must support SQLite's Clang Wasm build.
+To rebuild the underlying SQLite Wasm binaries, use Docker:
 
 1. Build the Docker image:
 
@@ -39,7 +37,7 @@ revision from `wasm-rework-2026`. To build another revision, pass `-e SQLITE_REF
 
    ```bash
    docker run --rm \
-     -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+     -e SQLITE_REF="master" \
      -v "$(pwd)/src/bin":/src/bin \
      sqlite-wasm-builder:env build
    ```
@@ -48,6 +46,7 @@ revision from `wasm-rework-2026`. To build another revision, pass `-e SQLITE_REF
 
    ```powershell
    docker run --rm `
+     -e SQLITE_REF="master" `
      -v "${PWD}/src/bin:/src/bin" `
      sqlite-wasm-builder:env build
    ```
@@ -56,6 +55,7 @@ revision from `wasm-rework-2026`. To build another revision, pass `-e SQLITE_REF
 
    ```cmd
    docker run --rm ^
+     -e SQLITE_REF="master" ^
      -v "%cd%/src/bin:/src/bin" ^
      sqlite-wasm-builder:env build
    ```
@@ -88,9 +88,9 @@ functionality.
 
 (These steps can only be executed by maintainers.)
 
-1. Manually trigger the [GitHub Actions workflow](../../actions/workflows/build-wasm.yml) with the
-   full commit SHA of the SQLite revision to build. The resulting pull request contains
-   `sqlite3.wasm` and its bindings from that revision.
+1. Manually trigger the [GitHub Actions workflow](../../actions/workflows/build-wasm.yml). By
+   default, it uses the latest SQLite tag. This pull request will contain the latest `sqlite3.wasm`
+   and related bindings.
 
 2. Once the above pull request is validated and merged, update the version number in `package.json`,
    reflecting the current [SQLite version number](https://sqlite.org/download.html) and add a build

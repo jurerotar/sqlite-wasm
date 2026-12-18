@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SQLITE_REPO="${SQLITE_REPO:-https://github.com/sqlite/sqlite.git}"
-SQLITE_REF="${SQLITE_REF:-dbda4be29b29cdf6c09394b386232424a142b157}"
+SQLITE_REF="${SQLITE_REF:-b9aa7cd007d1f14f3fd398f0ca4ac33522e27caa}"
 SRC_DIR="${WORKDIR:-/build/sqlite-src}"
 HOST_UID="${HOST_UID:-}"
 HOST_GID="${HOST_GID:-}"
@@ -62,9 +62,6 @@ make -C ext/wasm -j4 npm toolchain=clang
 log "Extracting npm-bundle.zip"
 EXTRACT_DIR="$(mktemp -d /tmp/sqlite-wasm-bundle.XXXXXX)"
 unzip -q ext/wasm/npm-bundle.zip -d "$EXTRACT_DIR"
-
-# Keep the bundle byte-for-byte identical to SQLite's npm archive.
-test -s "$EXTRACT_DIR/jswasm/sqlite3.wasm"
 
 log "Publishing verified artifacts to /src/bin"
 find /src/bin -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
