@@ -27,29 +27,20 @@ jobs:
         env:
           SQLITE_REF: ${{ inputs.sqlite_ref }}
         run: |
-          SQLITE_REPO="https://github.com/sqlite/sqlite.git"
-          if [[ -z "$SQLITE_REF" ]]; then
-            SQLITE_REF=refs/heads/master
-          elif ! [[ "$SQLITE_REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            echo "Expected a full 40-character commit SHA, got: '$SQLITE_REF'"
+          SQLITE_SHA="$SQLITE_REF"
+          if [[ -z "$SQLITE_SHA" ]]; then
+            ref=$(git ls-remote --exit-code https://github.com/sqlite/sqlite.git refs/heads/master)
+            SQLITE_SHA=${ref%%[[:space:]]*}
+          fi
+          if ! [[ "$SQLITE_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "Expected a full 40-character SQLite commit SHA."
             exit 1
           fi
 
-          SQLITE_TMP_DIR="$(mktemp -d)"
-          trap 'rm -rf "$SQLITE_TMP_DIR"' EXIT
-          git -C "$SQLITE_TMP_DIR" init
-          git -C "$SQLITE_TMP_DIR" remote add origin "$SQLITE_REPO"
-
-          if ! git -C "$SQLITE_TMP_DIR" fetch --depth 1 origin "$SQLITE_REF"; then
-            echo "SQLite ref '$SQLITE_REF' was not fetchable from $SQLITE_REPO"
-            exit 1
-          fi
-
-          SQLITE_SHA=$(git -C "$SQLITE_TMP_DIR" rev-parse FETCH_HEAD)
-
-          echo "Building $SQLITE_REF at $SQLITE_SHA"
-          echo "sqlite_sha=$SQLITE_SHA" >> $GITHUB_OUTPUT
-          echo "branch_name=update-sqlite-wasm-${SQLITE_SHA}" >> $GITHUB_OUTPUT
+          SQLITE_SHA=${SQLITE_SHA,,}
+          echo "Building SQLite at $SQLITE_SHA"
+          echo "sqlite_sha=$SQLITE_SHA" >> "$GITHUB_OUTPUT"
+          echo "branch_name=update-sqlite-wasm-$SQLITE_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Check if branch exists
         id: check-branch
@@ -62,17 +53,9 @@ jobs:
             echo "skip=false" >> $GITHUB_OUTPUT
           fi
 
-      - name: Set up Buildx Docker CLI plugin
-        if: steps.check-branch.outputs.skip != 'true'
-        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
-
       - name: Build Docker image
         if: steps.check-branch.outputs.skip != 'true'
-        uses: docker/build-push-action@f9f3042f7e2789586610d6e8b85c8f03e5195baf # v7.2.0
-        with:
-          context: .
-          load: true
-          tags: sqlite-wasm-builder:env
+        run: docker build -t sqlite-wasm-builder:env .
 
       - name: Run build
         if: steps.check-branch.outputs.skip != 'true'
@@ -89,13 +72,11 @@ jobs:
         if: steps.check-branch.outputs.skip != 'true'
         id: git-check
         run: |
-          # Add files that might be newly created or modified
           git add src/bin
-          git status --porcelain
-          if [ -n "$(git status --porcelain)" ]; then
-            echo "changes=true" >> $GITHUB_OUTPUT
+          if git diff --cached --quiet -- src/bin; then
+            echo "changes=false" >> "$GITHUB_OUTPUT"
           else
-            echo "changes=false" >> $GITHUB_OUTPUT
+            echo "changes=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Create Pull Request
@@ -113,14 +94,8 @@ jobs:
           gh auth setup-git
           git push origin "HEAD:${BRANCH_NAME}"
 
-          cat > pr-body.md <<EOF
-          This PR updates the SQLite Wasm binaries in \`src/bin\` by building them from [SQLite commit \`${SQLITE_SHA}\`](https://github.com/sqlite/sqlite/commit/${SQLITE_SHA}) with WASI SDK Clang.
-
-          Triggered by manual workflow dispatch.
-          EOF
-
           gh pr create \
             --base main \
             --head "$BRANCH_NAME" \
             --title "chore: update SQLite Wasm binaries from ${SQLITE_SHA}" \
-            --body-file pr-body.md
+            --body "Rebuilds SQLite Wasm in src/bin with WASI SDK Clang from [SQLite commit ${SQLITE_SHA}](https://github.com/sqlite/sqlite/commit/${SQLITE_SHA})."
